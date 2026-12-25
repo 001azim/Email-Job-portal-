@@ -2,8 +2,8 @@ name: Salesforce Job Radar Monitor
 
 on:
   schedule:
-    # Every 15 minutes (GitHub Actions minimum is 5 min; 15 min matches high-priority tier)
-    - cron: '*/15 * * * *'
+    # Every hour at minute 15 UTC
+    - cron: '15 * * * *'
   workflow_dispatch:
     inputs:
       force_all:
