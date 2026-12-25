@@ -1,9 +1,6 @@
 name: Salesforce Job Radar Monitor
 
 on:
-  schedule:
-    # Every hour at minute 15 UTC
-    - cron: '15 * * * *'
   workflow_dispatch:
     inputs:
       force_all:
