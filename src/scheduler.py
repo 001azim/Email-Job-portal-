@@ -175,6 +175,11 @@ class MonitoringRunner:
 
         summary = compute_health_summary(companies, self.db.get_all_company_health(), self.db, self.settings)
         maybe_send_health_alerts(summary, self.notifier, self.db, self.settings, dry_run=dry_run)
+        if not dry_run:
+            ok, detail = self.db.checkpoint()
+            if not ok:
+                raise RuntimeError(f"SQLite WAL checkpoint failed: {detail}")
+            logger.info(detail)
         return stats
 
     def _handle_company_result(
@@ -240,7 +245,7 @@ class MonitoringRunner:
         notif_cfg = self.settings["notifications"]
         notify_potential = bool(notif_cfg.get("notify_potential_matches", True))
         notify_repost = bool(notif_cfg.get("notify_on_repost", False))
-        notify_change = bool(notif_cfg.get("notify_on_material_change", True))
+        notify_change = bool(notif_cfg.get("notify_on_material_change", False))
 
         active_keys: set[str] = set()
         new_matches = 0
@@ -253,9 +258,15 @@ class MonitoringRunner:
             if not raw.title.strip():
                 continue
             canon_key = compute_canonical_key(company.id, raw)
+            # Deduplicate duplicate DOM nodes / repeated items within the same company scan
+            if canon_key in active_keys:
+                continue
             active_keys.add(canon_key)
+
             content_hash = compute_content_hash(raw)
             existing = self.db.get_job(canon_key)
+            already_notified = self.db.has_been_notified(canon_key)
+
             should_notify_change, is_repost, _ = classify_change(
                 existing, content_hash, notify_on_repost=notify_repost, notify_on_material_change=notify_change
             )
@@ -266,11 +277,22 @@ class MonitoringRunner:
                 matching_count += 1
 
             loc_display = raw.location.strip() or (", ".join(match.matched_locations) if match.matched_locations else "")
+            previously_unnotified_eligible = (
+                existing is not None
+                and not already_notified
+                and existing.notification_status
+                in (
+                    NotificationStatus.SKIPPED_THRESHOLD.value,
+                    NotificationStatus.PENDING.value,
+                    NotificationStatus.FAILED.value,
+                )
+            )
+
             if is_baseline:
                 notif_status = NotificationStatus.SKIPPED_BASELINE.value if qualifies else NotificationStatus.SKIPPED_THRESHOLD.value
-            elif existing and not should_notify_change:
-                notif_status = existing.notification_status
-            elif qualifies:
+            elif already_notified:
+                notif_status = existing.notification_status if existing else NotificationStatus.SENT.value
+            elif qualifies and (existing is None or previously_unnotified_eligible or should_notify_change):
                 notif_status = NotificationStatus.PENDING.value
             else:
                 notif_status = NotificationStatus.SKIPPED_THRESHOLD.value
@@ -309,7 +331,9 @@ class MonitoringRunner:
 
             if qualifies:
                 matching_jobs_list.append(posting)
-                if not is_baseline and should_notify_change:
+                if not is_baseline and not already_notified and (
+                    existing is None or previously_unnotified_eligible or should_notify_change
+                ):
                     new_matches += 1
                     # Requirement 3: Send notification immediately upon discovery & matching
                     ok = self.notifier.notify_job_immediately(posting, dry_run=dry_run)

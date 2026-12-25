@@ -30,6 +30,14 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Restore durable state from state branch
+        run: |
+          set -euo pipefail
+          git fetch origin state:state
+          mkdir -p data/state
+          git show state:data/state/job_radar.db > data/state/job_radar.db
+          test -s data/state/job_radar.db
+
       - name: Send daily 8:00 AM IST health summary
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}

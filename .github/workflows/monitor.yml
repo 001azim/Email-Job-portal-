@@ -36,6 +36,22 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Restore durable state from state branch
+        run: |
+          set -euo pipefail
+          git fetch origin state:state
+          mkdir -p data/state
+          git show state:data/state/job_radar.db > data/state/job_radar.db
+          test -s data/state/job_radar.db
+          python -c "
+          import sqlite3
+          conn = sqlite3.connect('data/state/job_radar.db')
+          res = conn.execute('PRAGMA integrity_check').fetchone()
+          assert res and res[0] == 'ok', f'DB integrity check failed: {res}'
+          jobs = conn.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
+          print(f'Restored durable DB from state branch ({jobs} jobs).')
+          "
+
       - name: Run monitoring cycle
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
@@ -47,19 +63,34 @@ jobs:
           FLAGS=""
           if [ "${{ github.event.inputs.force_all }}" = "true" ]; then FLAGS="$FLAGS --force-all"; fi
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then FLAGS="$FLAGS --dry-run"; fi
-          python -m src.main retry-notifications || true
+          python -m src.main retry-notifications
           python -m src.main scan $FLAGS
 
-      - name: Persist SQLite state atomically
+      - name: Checkpoint SQLite WAL and persist to state branch
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         run: |
+          set -euo pipefail
+          python -c "
+          import sqlite3
+          conn = sqlite3.connect('data/state/job_radar.db')
+          row = conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+          assert row is not None and row[0] == 0, f'WAL checkpoint failed: {row}'
+          res = conn.execute('PRAGMA integrity_check').fetchone()
+          assert res and res[0] == 'ok', f'DB integrity check failed: {res}'
+          conn.close()
+          print('Verified WAL checkpoint:', row)
+          "
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git worktree add /tmp/state-wt state
+          cp data/state/job_radar.db /tmp/state-wt/data/state/job_radar.db
+          cd /tmp/state-wt
           git add -f data/state/job_radar.db
           if ! git diff --cached --quiet; then
             git commit -m "chore(state): update job radar state [skip ci]"
             for i in 1 2 3; do
-              git pull --rebase --autostash origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && break
-              if [ "$i" -eq 3 ]; then echo "::error::Failed to persist SQLite state"; exit 1; fi
+              git pull --rebase --autostash origin state && git push origin state && break
+              if [ "$i" -eq 3 ]; then echo "::error::Failed to persist SQLite state to state branch"; exit 1; fi
               sleep 3
             done
           fi

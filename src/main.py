@@ -128,6 +128,9 @@ def main() -> None:
                 sent += 1
             else:
                 failed += 1
+        ok, detail = db.checkpoint()
+        if not ok:
+            raise SystemExit(f"WAL checkpoint failed: {detail}")
         print(json.dumps({"retried": len(pending), "sent": sent, "failed": failed}, indent=2))
         return
 

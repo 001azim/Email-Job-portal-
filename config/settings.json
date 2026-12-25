@@ -25,7 +25,7 @@
     "digest_threshold": 15,
     "notify_potential_matches": true,
     "notify_on_repost": false,
-    "notify_on_material_change": true,
+    "notify_on_material_change": false,
     "daily_health_hour_ist": 8
   },
   "health": {

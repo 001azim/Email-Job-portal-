@@ -164,18 +164,21 @@ class GmailNotifier:
         return subject, plain_body, html_body
 
     def notify_job_immediately(self, job: JobPosting, dry_run: bool = False) -> bool:
-        """Send an individual job notification immediately and update persistent outbox."""
-        if self.db:
-            self.db.enqueue_notification(job.canonical_key, job.company_id, NotificationStatus.PENDING.value)
-
+        """Send an individual job notification immediately using atomic DB claiming."""
         if dry_run:
+            if self.db and self.db.has_been_notified(job.canonical_key):
+                logger.info("[DRY-RUN] Skipping already notified: %s | %s", job.title, job.company_name)
+                return False
             logger.info("[DRY-RUN] Would notify: %s | %s (%s)", job.title, job.company_name, job.match_score)
             return True
 
-        subject, plain_body, html_body = self.build_job_email(job)
         if self.db:
-            self.db.update_notification_status(job.canonical_key, NotificationStatus.SENDING.value, increment_attempts=True)
+            claimed = self.db.claim_notification(job.canonical_key, job.company_id)
+            if not claimed:
+                logger.info("Skipping duplicate/in-flight notification: %s | %s", job.title, job.company_name)
+                return False
 
+        subject, plain_body, html_body = self.build_job_email(job)
         ok, detail = self.send_email(subject, plain_body, html_body)
         if self.db:
             try:

@@ -122,3 +122,153 @@ async def test_first_run_baseline_and_outage_retains_jobs(tmp_path: Path):
         health = db.get_company_health("acme")
         assert health is not None
         assert health.consecutive_failures == 1
+
+
+@pytest.mark.asyncio
+async def test_consecutive_runs_html_fluctuation_and_duplicate_dom_nodes(tmp_path: Path):
+    """Simulate 3 consecutive runs with HTML fluctuations and duplicate DOM nodes; verify 0 duplicate emails."""
+    settings = load_settings()
+    filters = load_filters()
+    db = Database(tmp_path / "multi_run.db")
+    db.mark_baseline_completed()
+    notifier = GmailNotifier(settings, db=db)
+    runner = MonitoringRunner(settings, filters, db, notifier, tmp_path / "reports")
+    comp = CompanyConfig(id="crmit", name="CRMIT", career_url="https://example.com/careers", enabled=True)
+
+    sent_subjects = []
+
+    def fake_send(subject, plain, html_body):
+        sent_subjects.append(subject)
+        return True, "250 OK"
+
+    raw_v1 = RawJob(
+        title="Salesforce Developer",
+        description="Apex, LWC, SOQL, 2 years experience. Apply token=abc111",
+        location="Bengaluru",
+        job_url="https://example.com/jobs/sf-dev",
+    )
+    raw_v1_dup_dom = RawJob(
+        title="Salesforce Developer",
+        description="Apex, LWC, SOQL, 2 years experience. Card duplicate",
+        location="Bengaluru",
+        job_url="https://example.com/jobs/sf-dev",
+    )
+    raw_v2_fluctuated = RawJob(
+        title="Salesforce Developer",
+        description="Apex, LWC, SOQL, 2 years experience. Apply token=xyz999",
+        location="Bengaluru",
+        job_url="https://example.com/jobs/sf-dev",
+    )
+
+    with patch.object(notifier, "send_email", side_effect=fake_send), patch("src.scheduler.get_adapter") as mock_get:
+        # Run 1: two duplicate DOM nodes in the same scan -> must send only 1 email
+        mock_adapter = MagicMock()
+        async def _fetch_run1(*args, **kwargs):
+            return AdapterFetchResult(
+                company_id="crmit",
+                platform="custom_html",
+                adapter_name="generic_html",
+                jobs=[raw_v1, raw_v1_dup_dom],
+                extraction_status=ExtractionStatus.SUCCESS,
+                http_status=200,
+            )
+        mock_adapter.fetch_jobs = _fetch_run1
+        mock_get.return_value = mock_adapter
+        s1 = await runner.run_cycle([comp], dry_run=False, force_all=True)
+        assert s1["emails_sent"] == 1
+        assert len(sent_subjects) == 1
+
+        # Run 2: HTML/description content_hash changed -> must send 0 emails
+        async def _fetch_run2(*args, **kwargs):
+            return AdapterFetchResult(
+                company_id="crmit",
+                platform="custom_html",
+                adapter_name="generic_html",
+                jobs=[raw_v2_fluctuated],
+                extraction_status=ExtractionStatus.SUCCESS,
+                http_status=200,
+            )
+        mock_adapter.fetch_jobs = _fetch_run2
+        s2 = await runner.run_cycle([comp], dry_run=False, force_all=True)
+        assert s2["emails_sent"] == 0
+        assert len(sent_subjects) == 1
+
+        # Run 3: Temporary outage then recovery -> still 0 duplicate emails
+        async def _fetch_fail(*args, **kwargs):
+            return AdapterFetchResult(
+                company_id="crmit",
+                platform="custom_html",
+                adapter_name="generic_html",
+                jobs=[],
+                extraction_status=ExtractionStatus.NETWORK_FAILURE,
+                error_message="Timeout",
+            )
+        mock_adapter.fetch_jobs = _fetch_fail
+        await runner.run_cycle([comp], dry_run=False, force_all=True)
+
+        mock_adapter.fetch_jobs = _fetch_run2
+        s4 = await runner.run_cycle([comp], dry_run=False, force_all=True)
+        assert s4["emails_sent"] == 0
+        assert len(sent_subjects) == 1
+
+
+@pytest.mark.asyncio
+async def test_unnotified_job_becomes_eligible_and_stale_sending_recovers(tmp_path: Path):
+    """Verify previously unnotified jobs can be notified when eligible, and stale Sending recovers."""
+    settings = load_settings()
+    filters = load_filters()
+    db = Database(tmp_path / "eligible.db")
+    db.mark_baseline_completed()
+    notifier = GmailNotifier(settings, db=db)
+    runner = MonitoringRunner(settings, filters, db, notifier, tmp_path / "reports")
+    comp = CompanyConfig(id="acme", name="Acme", career_url="https://example.com/careers", enabled=True)
+
+    # First seen without Salesforce signal -> Skipped (below threshold)
+    low_raw = RawJob(title="Software Engineer", description="Backend services", location="Chennai", job_url="https://example.com/j9")
+    # Later updated with Salesforce skills -> becomes eligible
+    eligible_raw = RawJob(
+        title="Software Engineer",
+        description="Salesforce Platform, Apex, LWC, SOQL, REST API, 2 years experience",
+        location="Chennai",
+        job_url="https://example.com/j9",
+    )
+
+    sent = []
+    with patch.object(notifier, "send_email", side_effect=lambda s, p, h: (sent.append(s) or True, "250 OK")), patch("src.scheduler.get_adapter") as mock_get:
+        mock_adapter = MagicMock()
+        async def _f1(*args, **kwargs):
+            return AdapterFetchResult(company_id="acme", platform="greenhouse", adapter_name="greenhouse", jobs=[low_raw], extraction_status=ExtractionStatus.SUCCESS, http_status=200)
+        mock_adapter.fetch_jobs = _f1
+        mock_get.return_value = mock_adapter
+        s1 = await runner.run_cycle([comp], dry_run=False, force_all=True)
+        assert s1["emails_sent"] == 0
+
+        async def _f2(*args, **kwargs):
+            return AdapterFetchResult(company_id="acme", platform="greenhouse", adapter_name="greenhouse", jobs=[eligible_raw], extraction_status=ExtractionStatus.SUCCESS, http_status=200)
+        mock_adapter.fetch_jobs = _f2
+        s2 = await runner.run_cycle([comp], dry_run=False, force_all=True)
+        assert s2["emails_sent"] == 1
+        assert len(sent) == 1
+
+    # Verify stale Sending recovery
+    stale_job = JobPosting(
+        canonical_key="stale-key-1",
+        company_id="acme",
+        company_name="Acme",
+        title="Salesforce Developer",
+        first_seen_at=utc_now_iso(),
+        last_seen_at=utc_now_iso(),
+        match_score=85,
+    )
+    db.upsert_job(stale_job)
+    assert db.claim_notification("stale-key-1", "acme") is True
+    # Concurrent claim while Sending must fail
+    assert db.claim_notification("stale-key-1", "acme") is False
+    # Backdate updated_at to simulate crashed runner
+    with db.connection() as conn:
+        conn.execute("UPDATE notifications SET updated_at = '2020-01-01T00:00:00+00:00' WHERE canonical_key = 'stale-key-1'")
+    recovered = db.recover_stale_sending(stale_minutes=30)
+    assert recovered == 1
+    pending = db.get_pending_or_failed_notifications()
+    assert any(j.canonical_key == "stale-key-1" for j in pending)
+

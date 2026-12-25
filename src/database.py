@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from src.models import CompanyHealth, JobPosting, NotificationStatus
 
@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS scan_runs (
 );
 """
 
+TERMINAL_NOTIFIED_STATUSES = (
+    NotificationStatus.SENT.value,
+    NotificationStatus.SKIPPED_BASELINE.value,
+)
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -120,9 +125,11 @@ class Database:
         self._init_schema()
 
     @contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+    def connection(self, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0, isolation_level=None if immediate else "")
         conn.row_factory = sqlite3.Row
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         try:
             yield conn
             conn.commit()
@@ -135,6 +142,36 @@ class Database:
     def _init_schema(self) -> None:
         with self.connection() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Deduplicate any legacy duplicate Sent/Sending/Pending rows before creating unique partial index
+            conn.execute(
+                """
+                DELETE FROM notifications
+                WHERE id NOT IN (
+                    SELECT MIN(id) FROM notifications GROUP BY canonical_key
+                )
+                AND canonical_key IN (
+                    SELECT canonical_key FROM notifications WHERE status IN ('Sent', 'Sending', 'Pending')
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_unique_active_or_sent
+                ON notifications(canonical_key)
+                WHERE status IN ('Pending', 'Sending', 'Sent')
+                """
+            )
+
+    def checkpoint(self) -> Tuple[bool, str]:
+        """Flush WAL frames into the main database file and verify completion."""
+        with self.connection() as conn:
+            row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if row is None:
+                return False, "PRAGMA wal_checkpoint returned no result"
+            busy, log_frames, checkpointed = row[0], row[1], row[2]
+            if busy != 0:
+                return False, f"WAL checkpoint busy={busy}, log={log_frames}, checkpointed={checkpointed}"
+            return True, f"WAL checkpointed (busy={busy}, log={log_frames}, checkpointed={checkpointed})"
 
     def get_meta(self, key: str, default: Optional[str] = None) -> Optional[str]:
         with self.connection() as conn:
@@ -176,6 +213,88 @@ class Database:
             rows = conn.execute(query, params).fetchall()
             return [self._row_to_job(r) for r in rows]
 
+    def has_been_notified(self, canonical_key: str) -> bool:
+        """Return True if the job was already Sent, Skipped (baseline), or has a Sent outbox row."""
+        with self.connection() as conn:
+            job_row = conn.execute(
+                "SELECT notification_status FROM jobs WHERE canonical_key = ?",
+                (canonical_key,),
+            ).fetchone()
+            if job_row and job_row["notification_status"] in TERMINAL_NOTIFIED_STATUSES:
+                return True
+            notif_row = conn.execute(
+                "SELECT 1 FROM notifications WHERE canonical_key = ? AND status = ? LIMIT 1",
+                (canonical_key, NotificationStatus.SENT.value),
+            ).fetchone()
+            return notif_row is not None
+
+    def recover_stale_sending(self, stale_minutes: int = 30) -> int:
+        """Recover interrupted 'Sending' records older than stale_minutes back to 'Failed'."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)).isoformat()
+        now = utc_now_iso()
+        with self.connection(immediate=True) as conn:
+            rows = conn.execute(
+                "SELECT id, canonical_key FROM notifications WHERE status = ? AND updated_at < ?",
+                (NotificationStatus.SENDING.value, cutoff),
+            ).fetchall()
+            if not rows:
+                return 0
+            keys = [r["canonical_key"] for r in rows]
+            ids = [r["id"] for r in rows]
+            id_ph = ",".join("?" for _ in ids)
+            key_ph = ",".join("?" for _ in keys)
+            conn.execute(
+                f"UPDATE notifications SET status = ?, last_error = ?, updated_at = ? WHERE id IN ({id_ph})",
+                [NotificationStatus.FAILED.value, "Recovered stale Sending state after interrupted run", now, *ids],
+            )
+            conn.execute(
+                f"UPDATE jobs SET notification_status = ? WHERE canonical_key IN ({key_ph}) AND notification_status = ?",
+                [NotificationStatus.FAILED.value, *keys, NotificationStatus.SENDING.value],
+            )
+            return len(rows)
+
+    def claim_notification(self, canonical_key: str, company_id: str, stale_minutes: int = 30) -> bool:
+        """Atomically claim a job for immediate email delivery. Returns False if already sent or in-flight."""
+        self.recover_stale_sending(stale_minutes=stale_minutes)
+        now = utc_now_iso()
+        with self.connection(immediate=True) as conn:
+            job_row = conn.execute(
+                "SELECT notification_status FROM jobs WHERE canonical_key = ?",
+                (canonical_key,),
+            ).fetchone()
+            if job_row and job_row["notification_status"] in TERMINAL_NOTIFIED_STATUSES:
+                return False
+
+            existing = conn.execute(
+                "SELECT id, status FROM notifications WHERE canonical_key = ? ORDER BY id DESC LIMIT 1",
+                (canonical_key,),
+            ).fetchone()
+            if existing:
+                if existing["status"] in (NotificationStatus.SENT.value, NotificationStatus.SENDING.value):
+                    return False
+                conn.execute(
+                    """
+                    UPDATE notifications
+                    SET status = ?, attempts = attempts + 1, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (NotificationStatus.SENDING.value, now, existing["id"]),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO notifications (canonical_key, company_id, status, attempts, created_at, updated_at)
+                    VALUES (?, ?, ?, 1, ?, ?)
+                    """,
+                    (canonical_key, company_id, NotificationStatus.SENDING.value, now, now),
+                )
+
+            conn.execute(
+                "UPDATE jobs SET notification_status = ? WHERE canonical_key = ?",
+                (NotificationStatus.SENDING.value, canonical_key),
+            )
+            return True
+
     def upsert_job(self, job: JobPosting, increment_repost: bool = False) -> None:
         with self.connection() as conn:
             conn.execute(
@@ -207,7 +326,11 @@ class Database:
                     match_score = excluded.match_score,
                     match_reasons_json = excluded.match_reasons_json,
                     match_classification = excluded.match_classification,
-                    notification_status = excluded.notification_status,
+                    notification_status = CASE
+                        WHEN jobs.notification_status IN ('Sent', 'Skipped (baseline)', 'Sending')
+                        THEN jobs.notification_status
+                        ELSE excluded.notification_status
+                    END,
                     is_active = excluded.is_active,
                     content_hash = excluded.content_hash,
                     repost_count = CASE WHEN ? THEN jobs.repost_count + 1 ELSE jobs.repost_count END
@@ -267,12 +390,13 @@ class Database:
         now = utc_now_iso()
         with self.connection() as conn:
             existing = conn.execute(
-                "SELECT id FROM notifications WHERE canonical_key = ? AND status IN (?, ?, ?)",
+                "SELECT id FROM notifications WHERE canonical_key = ? AND status IN (?, ?, ?, ?)",
                 (
                     canonical_key,
                     NotificationStatus.PENDING.value,
                     NotificationStatus.FAILED.value,
                     NotificationStatus.SENDING.value,
+                    NotificationStatus.SENT.value,
                 ),
             ).fetchone()
             if existing:
@@ -317,7 +441,8 @@ class Database:
                 (status, error, smtp_response, 1 if increment_attempts else 0, now, sent_at, canonical_key),
             )
 
-    def get_pending_or_failed_notifications(self, include_uncertain: bool = False) -> List[JobPosting]:
+    def get_pending_or_failed_notifications(self, include_uncertain: bool = False, stale_minutes: int = 30) -> List[JobPosting]:
+        self.recover_stale_sending(stale_minutes=stale_minutes)
         statuses = [NotificationStatus.PENDING.value, NotificationStatus.FAILED.value]
         if include_uncertain:
             statuses.append(NotificationStatus.DELIVERY_UNCERTAIN.value)
@@ -327,9 +452,13 @@ class Database:
                 f"""
                 SELECT j.* FROM jobs j
                 WHERE j.notification_status IN ({placeholders})
+                  AND NOT EXISTS (
+                      SELECT 1 FROM notifications n
+                      WHERE n.canonical_key = j.canonical_key AND n.status = ?
+                  )
                 ORDER BY j.match_score DESC, j.first_seen_at ASC
                 """,
-                statuses,
+                [*statuses, NotificationStatus.SENT.value],
             ).fetchall()
             return [self._row_to_job(r) for r in rows]
 
