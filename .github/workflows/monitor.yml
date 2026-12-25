@@ -1,0 +1,67 @@
+name: Salesforce Job Radar Monitor
+
+on:
+  schedule:
+    # Every 15 minutes (GitHub Actions minimum is 5 min; 15 min matches high-priority tier)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: 'Force scan all enabled companies'
+        required: false
+        default: 'false'
+      dry_run:
+        description: 'Dry run (no emails sent)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: salesforce-job-radar-state
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run monitoring cycle
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          RADAR_LOG_LEVEL: INFO
+        run: |
+          FLAGS=""
+          if [ "${{ github.event.inputs.force_all }}" = "true" ]; then FLAGS="$FLAGS --force-all"; fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then FLAGS="$FLAGS --dry-run"; fi
+          python -m src.main retry-notifications || true
+          python -m src.main scan $FLAGS
+
+      - name: Persist SQLite state atomically
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f data/state/job_radar.db
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(state): update job radar state [skip ci]"
+            for i in 1 2 3; do
+              git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && break
+              sleep 3
+            done
+          fi

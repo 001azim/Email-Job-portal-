@@ -1,0 +1,42 @@
+{
+  "app_name": "Salesforce Job Radar",
+  "timezone": "Asia/Kolkata",
+  "polling": {
+    "high_priority_minutes": 15,
+    "normal_priority_minutes": 30,
+    "medium_priority_minutes": 30,
+    "low_priority_minutes": 60,
+    "discovery_priority_minutes": 60,
+    "max_concurrent_workers": 12,
+    "per_domain_min_interval_seconds": 1.5,
+    "request_timeout_seconds": 20.0,
+    "max_retries": 2,
+    "retry_backoff_base_seconds": 1.5
+  },
+  "notifications": {
+    "smtp_host": "smtp.gmail.com",
+    "smtp_port": 587,
+    "smtp_username": "star.azim776@gmail.com",
+    "smtp_from": "star.azim776@gmail.com",
+    "smtp_to": "star.azim776@gmail.com",
+    "smtp_use_tls": true,
+    "display_name": "Salesforce Job Radar",
+    "subject_prefix": "[Salesforce Job Radar]",
+    "digest_threshold": 15,
+    "notify_potential_matches": true,
+    "notify_on_repost": false,
+    "notify_on_material_change": true,
+    "daily_health_hour_ist": 8
+  },
+  "health": {
+    "persistent_failure_threshold": 3,
+    "suspicious_zero_drop_min_previous": 10,
+    "widespread_outage_failure_ratio": 0.5
+  },
+  "paths": {
+    "companies_config": "config/companies.json",
+    "filters_config": "config/filters.json",
+    "database": "data/state/job_radar.db",
+    "reports_dir": "data/reports"
+  }
+}

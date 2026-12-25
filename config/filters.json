@@ -1,0 +1,173 @@
+{
+  "candidate_profile": {
+    "role": "Salesforce Developer",
+    "experience_years": 2.0,
+    "employment_type": "full-time",
+    "target_experience_min": 0.0,
+    "target_experience_max": 3.0,
+    "stretch_experience_max": 4.0,
+    "preferred_salary_lpa_min": 10.0,
+    "certifications": []
+  },
+  "scoring": {
+    "weights": {
+      "title": 35,
+      "skills": 30,
+      "experience": 20,
+      "location": 15
+    },
+    "thresholds": {
+      "excellent": 80,
+      "good": 65,
+      "potential": 50,
+      "default_notify": 65
+    }
+  },
+  "target_titles": [
+    "salesforce developer",
+    "junior salesforce developer",
+    "associate salesforce developer",
+    "salesforce software engineer",
+    "salesforce engineer",
+    "salesforce technical consultant",
+    "salesforce associate consultant",
+    "salesforce application developer",
+    "salesforce platform developer",
+    "salesforce integration developer",
+    "salesforce crm developer",
+    "apex developer",
+    "lwc developer",
+    "salesforce consultant - technical",
+    "salesforce consultant — technical",
+    "salesforce developer i",
+    "salesforce developer ii",
+    "software engineer - salesforce",
+    "software engineer — salesforce",
+    "salesforce technical analyst",
+    "sfdc developer",
+    "sfdc engineer",
+    "salesforce lightning developer"
+  ],
+  "generic_swe_titles": [
+    "software engineer",
+    "software developer",
+    "associate software engineer",
+    "application developer",
+    "backend developer",
+    "full stack developer",
+    "fullstack developer",
+    "member of technical staff",
+    "programmer analyst",
+    "systems engineer",
+    "cloud developer"
+  ],
+  "excluded_title_keywords": [
+    "sales executive",
+    "sales manager",
+    "business development",
+    "inside sales",
+    "account executive",
+    "territory manager",
+    "sales representative",
+    "salesforce architect",
+    "technical architect",
+    "solution architect",
+    "enterprise architect",
+    "principal architect",
+    "delivery manager",
+    "project manager",
+    "program manager",
+    "director",
+    "vice president",
+    "vp ",
+    "head of "
+  ],
+  "excluded_only_roles": [
+    "salesforce administrator",
+    "salesforce admin",
+    "sfdc admin",
+    "salesforce business analyst",
+    "salesforce qa",
+    "salesforce tester",
+    "salesforce quality analyst"
+  ],
+  "skills": {
+    "core_salesforce": [
+      "apex",
+      "lwc",
+      "lightning web components",
+      "lightning web component",
+      "soql",
+      "sosl",
+      "salesforce triggers",
+      "apex triggers",
+      "salesforce flows",
+      "record-triggered flow",
+      "queueable apex",
+      "batch apex",
+      "scheduled apex",
+      "future method",
+      "aura",
+      "visualforce",
+      "sfdx",
+      "salesforce dx",
+      "salesforce platform"
+    ],
+    "integration_and_web": [
+      "rest api",
+      "soap api",
+      "salesforce integration",
+      "salesforce integrations",
+      "oauth 2.0",
+      "oauth2",
+      "oauth",
+      "javascript",
+      "node.js",
+      "nodejs",
+      "git",
+      "data migration",
+      "data loader",
+      "ci/cd",
+      "copado",
+      "json",
+      "webhooks"
+    ]
+  },
+  "locations": {
+    "cities": {
+      "chennai": ["chennai", "madras"],
+      "bengaluru": ["bengaluru", "bangalore", "blr"],
+      "hyderabad": ["hyderabad", "hyd", "secunderabad"],
+      "coimbatore": ["coimbatore", "kovai"],
+      "kochi": ["kochi", "cochin", "ernakulam"],
+      "thiruvananthapuram": ["thiruvananthapuram", "trivandrum"],
+      "madurai": ["madurai"],
+      "tirunelveli": ["tirunelveli"],
+      "nagercoil": ["nagercoil"],
+      "trichy": ["trichy", "tiruchirappalli", "tiruchirapalli"],
+      "mysuru": ["mysuru", "mysore"],
+      "salem": ["salem"]
+    },
+    "states": [
+      "tamil nadu",
+      "tamilnadu",
+      "kerala",
+      "karnataka",
+      "telangana",
+      "andhra pradesh"
+    ],
+    "remote_india": [
+      "remote india",
+      "remote - india",
+      "remote (india)",
+      "work from home",
+      "wfh",
+      "pan india",
+      "anywhere in india"
+    ],
+    "india_generic": [
+      "india",
+      "across india"
+    ]
+  }
+}
