@@ -2,6 +2,8 @@
 
 Autonomous, zero-cost Salesforce job monitoring system for South India that tracks **152 companies**, scores vacancies against a 2-year Salesforce Developer profile, deduplicates postings in SQLite, and sends immediate Gmail notifications.
 
+> **Architecture & Forking Guide**: See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed system diagrams, module responsibilities, notification state machine, `state`-branch persistence, and step-by-step instructions for forking.
+
 ---
 
 ## 1. Key Capabilities
