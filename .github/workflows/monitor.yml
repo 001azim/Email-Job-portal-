@@ -61,7 +61,8 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "chore(state): update job radar state [skip ci]"
             for i in 1 2 3; do
-              git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && break
+              git pull --rebase --autostash origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && break
+              if [ "$i" -eq 3 ]; then echo "::error::Failed to persist SQLite state"; exit 1; fi
               sleep 3
             done
           fi
