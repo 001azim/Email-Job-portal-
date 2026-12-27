@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Azim 27Dec26 add 90 high-conviction Salesforce companies -->
+<ChangeManifest>
+    <Metadata>
+        <Author>Azim</Author>
+        <Date>2026-12-27</Date>
+        <Reason>Add 90 high-conviction non-DSA Salesforce companies and enable 22 verified portals</Reason>
+    </Metadata>
+    <Files>
+        <File action="modified">companies.json</File>
+        <File action="modified">config/companies.json</File>
+        <File action="modified">salesforce_south_india_watchlist.csv</File>
+        <File action="modified">data/reports/company_validation_report.json</File>
+        <File action="modified">data/reports/company_validation_report.md</File>
+        <File action="added">plans/PLAN_27Dec26_215642.md</File>
+        <File action="added">271226_add_90_salesforce_companies.xml</File>
+    </Files>
+</ChangeManifest>
