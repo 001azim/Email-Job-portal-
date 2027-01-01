@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Azim 01Jan27 fix config_loader overwrite bug and restore company URLs -->
+<ChangeManifest>
+    <Metadata>
+        <Author>Azim</Author>
+        <Date>2027-01-01</Date>
+        <Reason>Fix import_companies_from_sources overwriting discovered jobs_url/ats_type, restore 152 pre-Dec-27 company configs, disable GitHub-IP-blocked 403/SSL portals, and add regression test</Reason>
+    </Metadata>
+    <Files>
+        <File action="modified">src/config_loader.py</File>
+        <File action="modified">config/companies.json</File>
+        <File action="modified">data/reports/company_validation_report.json</File>
+        <File action="modified">data/reports/company_validation_report.md</File>
+        <File action="modified">tests/test_dedup_and_db.py</File>
+        <File action="added">plans/PLAN_01Jan27_094407.md</File>
+        <File action="added">010127_fix_config_loader_and_restore_company_urls.xml</File>
+    </Files>
+</ChangeManifest>

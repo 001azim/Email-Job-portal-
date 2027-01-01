@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from src.config_loader import import_companies_from_sources
 from src.database import Database, utc_now_iso
 from src.deduplication import canonicalize_url, classify_change, compute_canonical_key, compute_content_hash
 from src.models import JobPosting, NotificationStatus, RawJob
@@ -65,3 +67,41 @@ def test_database_outbox_and_persistence(tmp_path: Path):
     loaded = db.get_job("key-1")
     assert loaded is not None
     assert loaded.notification_status == NotificationStatus.SENT.value
+
+
+# Azim 01Jan27 preserve discovered company urls on re-import
+def test_import_companies_preserves_discovered_urls_and_ats(tmp_path: Path):
+    src_json = tmp_path / "companies.json"
+    src_csv = tmp_path / "watchlist.csv"
+    dest_json = tmp_path / "config_companies.json"
+
+    src_json.write_text(
+        json.dumps([{"id": "acme", "name": "Acme", "website": "https://acme.example/", "ats_type": "auto"}]),
+        encoding="utf-8",
+    )
+    src_csv.write_text('"name","website"\n', encoding="utf-8")
+    dest_json.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "acme",
+                    "name": "Acme",
+                    "website": "https://acme.example/",
+                    "career_url": "https://acme.example/careers",
+                    "jobs_url": "https://boards.greenhouse.io/acme",
+                    "ats_type": "greenhouse",
+                    "adapter": "greenhouse",
+                    "listing_validation_status": "VERIFIED_WORKING",
+                    "enabled": True,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    imported = import_companies_from_sources(json_source=src_json, csv_source=src_csv, output_path=dest_json)
+    assert len(imported) == 1
+    assert imported[0].jobs_url == "https://boards.greenhouse.io/acme"
+    assert imported[0].career_url == "https://acme.example/careers"
+    assert imported[0].ats_type == "greenhouse"
+    assert imported[0].enabled is True

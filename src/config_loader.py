@@ -111,16 +111,25 @@ def import_companies_from_sources(
         csv_row = csv_by_name.get(name.lower(), {})
         existing = existing_by_id.get(cid)
 
+        # Azim 01Jan27 preserve discovered company urls and ats_type on re-import
+        discovered_career_url = (existing.career_url if existing and existing.career_url else "")
+        discovered_jobs_url = (existing.jobs_url if existing and existing.jobs_url else "")
+        discovered_ats = (
+            existing.ats_type
+            if existing and existing.ats_type and existing.ats_type != "auto"
+            else ""
+        )
+
         company = CompanyConfig(
             id=cid,
             name=name,
             website=(row.get("website") or csv_row.get("website") or "").strip(),
-            career_url=(row.get("career_url") or csv_row.get("career_url") or "").strip(),
-            jobs_url=(row.get("jobs_url") or csv_row.get("jobs_url") or "").strip(),
+            career_url=(discovered_career_url or row.get("career_url") or csv_row.get("career_url") or "").strip(),
+            jobs_url=(discovered_jobs_url or row.get("jobs_url") or csv_row.get("jobs_url") or "").strip(),
             api_url=row.get("api_url") or (existing.api_url if existing else None),
             south_india_locations=(row.get("south_india_locations") or csv_row.get("south_india_locations") or "").strip(),
             monitoring_priority=(row.get("monitoring_priority") or csv_row.get("monitoring_priority") or "normal").strip().lower(),
-            ats_type=(row.get("ats_type") or csv_row.get("ats_type") or "auto").strip().lower(),
+            ats_type=(discovered_ats or row.get("ats_type") or csv_row.get("ats_type") or "auto").strip().lower(),
             adapter=existing.adapter if existing else "",
             career_page_status=(row.get("career_page_status") or csv_row.get("career_page_status") or "").strip(),
             jobs_page_status=(row.get("jobs_page_status") or csv_row.get("jobs_page_status") or "").strip(),
